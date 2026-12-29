@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { resolvePlaybackSource } from '../utils/adminLogic';
+import { YouTubeCleanPlayer } from './YouTubeCleanPlayer';
 
 export type ServerKey = 'server1' | 'server2' | 'server3';
 
@@ -387,8 +388,19 @@ export const CustomVideoPlayer = forwardRef<CustomVideoPlayerHandle, CustomVideo
             </button>
           )}
 
-          {/* Embed / Iframe Playback Mode */}
-          {activeMode === 'iframe' && resolvedSource.src ? (
+          {/* Embed / YouTube Clean Player / Iframe Playback Mode */}
+          {activeMode === 'iframe' && resolvedSource.youtubeVideoId ? (
+            <YouTubeCleanPlayer
+              videoId={resolvedSource.youtubeVideoId}
+              title={title}
+              posterUrl={posterUrl}
+              autoPlay={autoPlay}
+              activeServer={activeServer}
+              availableServers={availableServers}
+              onSelectServer={onSelectServer}
+              onClose={onClose}
+            />
+          ) : activeMode === 'iframe' && resolvedSource.src ? (
             <iframe
               src={resolvedSource.src}
               title={`Play ${title}`}
@@ -728,7 +740,7 @@ export const CustomVideoPlayer = forwardRef<CustomVideoPlayerHandle, CustomVideo
                 </button>
               ))}
             </div>
-            {resolvedSource.externalUrl.startsWith('http') && (
+            {resolvedSource.externalUrl.startsWith('http') && !resolvedSource.youtubeVideoId && (
               <a
                 href={resolvedSource.externalUrl}
                 target="_blank"

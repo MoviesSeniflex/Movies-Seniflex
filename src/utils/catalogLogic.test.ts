@@ -315,7 +315,19 @@ test('adminLogic validates movies, stream URLs, RBAC roles, and safe image sourc
   );
   assert.equal(
     resolvePlaybackSource('https://www.youtube.com/watch?v=dQw4w9WgXcQ').src,
-    'https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=1&rel=0'
+    'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&rel=0&iv_load_policy=3&cc_load_policy=0&playsinline=1'
+  );
+  assert.equal(
+    resolvePlaybackSource('https://www.youtube.com/watch?v=dQw4w9WgXcQ').youtubeVideoId,
+    'dQw4w9WgXcQ'
+  );
+  assert.equal(
+    resolvePlaybackSource('https://youtu.be/rC-kbRanJQ0').youtubeVideoId,
+    'rC-kbRanJQ0'
+  );
+  assert.equal(
+    resolvePlaybackSource('https://www.youtube.com/shorts/abcDEF12345').youtubeVideoId,
+    'abcDEF12345'
   );
   assert.equal(
     resolvePlaybackSource('https://drive.google.com/file/d/1AbCDefGhi/view').src,

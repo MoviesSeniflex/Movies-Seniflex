@@ -202,6 +202,48 @@ export interface ResolvedPlaybackSource {
   mode: PlaybackMode;
   src: string;
   externalUrl: string;
+  youtubeVideoId?: string;
+}
+
+export function extractYouTubeVideoId(rawUrl: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return '';
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return '';
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return '';
+  }
+  const host = parsed.hostname.toLowerCase();
+  const pathname = parsed.pathname.toLowerCase();
+  if (
+    host === 'youtube.com' ||
+    host === 'www.youtube.com' ||
+    host === 'm.youtube.com' ||
+    host === 'youtube-nocookie.com' ||
+    host === 'www.youtube-nocookie.com' ||
+    host === 'youtu.be'
+  ) {
+    let videoId = '';
+    if (host === 'youtu.be') {
+      videoId = parsed.pathname.replace(/^\/+/, '').split('/')[0] || '';
+    } else if (pathname.startsWith('/embed/')) {
+      videoId = parsed.pathname.split('/')[2] || '';
+    } else if (pathname.startsWith('/shorts/')) {
+      videoId = parsed.pathname.split('/')[2] || '';
+    } else if (pathname.startsWith('/live/')) {
+      videoId = parsed.pathname.split('/')[2] || '';
+    } else {
+      videoId = parsed.searchParams.get('v') || '';
+    }
+    if (/^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) {
+      return videoId;
+    }
+  }
+  return '';
 }
 
 export function resolvePlaybackSource(rawUrl: string): ResolvedPlaybackSource {
@@ -246,25 +288,15 @@ export function resolvePlaybackSource(rawUrl: string): ResolvedPlaybackSource {
     return { mode: 'mp4', src: trimmed, externalUrl: trimmed };
   }
 
-  // YouTube watch / short / embed links
-  if (host === 'youtube.com' || host === 'www.youtube.com' || host === 'm.youtube.com' || host === 'youtu.be') {
-    let videoId = '';
-    if (host === 'youtu.be') {
-      videoId = parsed.pathname.replace(/^\/+/, '').split('/')[0] || '';
-    } else if (pathname.startsWith('/embed/')) {
-      videoId = parsed.pathname.split('/')[2] || '';
-    } else if (pathname.startsWith('/shorts/')) {
-      videoId = parsed.pathname.split('/')[2] || '';
-    } else {
-      videoId = parsed.searchParams.get('v') || '';
-    }
-    if (videoId) {
-      return {
-        mode: 'iframe',
-        src: `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?autoplay=1&rel=0`,
-        externalUrl: trimmed,
-      };
-    }
+  // YouTube watch / short / live / embed links
+  const ytVideoId = extractYouTubeVideoId(trimmed);
+  if (ytVideoId) {
+    return {
+      mode: 'iframe',
+      src: `https://www.youtube-nocookie.com/embed/${encodeURIComponent(ytVideoId)}?autoplay=1&rel=0&iv_load_policy=3&cc_load_policy=0&playsinline=1`,
+      externalUrl: trimmed,
+      youtubeVideoId: ytVideoId,
+    };
   }
 
   // Vimeo links
