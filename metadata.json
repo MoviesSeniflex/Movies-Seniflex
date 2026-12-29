@@ -1,0 +1,8 @@
+{
+  "name": "Movies Seniflex",
+  "description": "Movies Seniflex — Made with love. Stream HD movies, regional dubbed releases, trending series, and actor collections.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

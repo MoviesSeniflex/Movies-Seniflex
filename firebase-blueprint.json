@@ -1,0 +1,375 @@
+{
+  "entities": {
+    "Visitor": {
+      "title": "Visitor",
+      "description": "Unique anonymous or authenticated website visitor record with approximate IP geolocation and device metadata.",
+      "type": "object",
+      "properties": {
+        "visitorId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ipAddress": { "type": "string", "maxLength": 64 },
+        "deviceBrand": { "type": "string", "maxLength": 80 },
+        "deviceModel": { "type": "string", "maxLength": 120 },
+        "deviceType": { "type": "string", "enum": ["Mobile", "Desktop", "Tablet", "Smart TV", "Unknown"] },
+        "osName": { "type": "string", "maxLength": 80 },
+        "osVersion": { "type": "string", "maxLength": 64 },
+        "browserName": { "type": "string", "maxLength": 80 },
+        "browserVersion": { "type": "string", "maxLength": 64 },
+        "country": { "type": "string", "maxLength": 100 },
+        "countryCode": { "type": "string", "maxLength": 12 },
+        "city": { "type": "string", "maxLength": 120 },
+        "region": { "type": "string", "maxLength": 120 },
+        "isp": { "type": "string", "maxLength": 160 },
+        "totalVisits": { "type": "number" },
+        "totalPageViews": { "type": "number" },
+        "totalDownloads": { "type": "number" },
+        "totalShares": { "type": "number" },
+        "isReturning": { "type": "boolean" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["visitorId", "deviceType", "totalVisits", "totalPageViews", "totalDownloads", "isReturning", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "VisitorSession": {
+      "title": "VisitorSession",
+      "description": "Individual tracked visit session belonging to a visitor with active duration.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "visitorId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "durationSeconds": { "type": "number" },
+        "pageViews": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "referralCode": { "type": "string", "maxLength": 64 },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionId", "visitorId", "durationSeconds", "pageViews", "isActive", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "PageView": {
+      "title": "PageView",
+      "description": "Tracked page navigation event for a visitor session.",
+      "type": "object",
+      "properties": {
+        "viewId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "visitorId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pagePath": { "type": "string", "maxLength": 240 },
+        "pageTitle": { "type": "string", "maxLength": 200 },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["viewId", "visitorId", "sessionId", "pagePath", "ownerUid", "createdAt"]
+    },
+    "DownloadEvent": {
+      "title": "DownloadEvent",
+      "description": "Server-verified movie download event record.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "visitorId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "movieId": { "type": "string", "maxLength": 128 },
+        "fileName": { "type": "string", "maxLength": 240 },
+        "fileType": { "type": "string", "maxLength": 64 },
+        "bytesSent": { "type": "number" },
+        "status": { "type": "string", "enum": ["completed", "aborted", "redirected", "initiated"] },
+        "sourcePage": { "type": "string", "maxLength": 240 },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "visitorId", "fileName", "status", "ownerUid", "createdAt"]
+    },
+    "ShareEvent": {
+      "title": "ShareEvent",
+      "description": "Tracked link sharing event with generated referral code.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "visitorId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referralCode": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "platform": { "type": "string", "maxLength": 64 },
+        "targetUrl": { "type": "string", "maxLength": 300 },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "visitorId", "referralCode", "platform", "ownerUid", "createdAt"]
+    },
+    "ReferralEvent": {
+      "title": "ReferralEvent",
+      "description": "Visit attributed to a tracked referral code.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referralCode": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "visitorId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isNewVisitor": { "type": "boolean" },
+        "converted": { "type": "boolean" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "referralCode", "visitorId", "isNewVisitor", "converted", "ownerUid", "createdAt"]
+    },
+    "VisitorActivityLog": {
+      "title": "VisitorActivityLog",
+      "description": "Chronological timeline event for a visitor including page visits, downloads, shares, and browser-supported capture notices.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "visitorId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eventType": { "type": "string", "enum": ["visit", "pageview", "download", "share", "referral", "capture_attempt", "session_end"] },
+        "summary": { "type": "string", "maxLength": 300 },
+        "detectionMethod": { "type": "string", "maxLength": 80 },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["logId", "visitorId", "eventType", "summary", "ownerUid", "createdAt"]
+    },
+    "BlockedIp": {
+      "title": "BlockedIp",
+      "description": "IP address blocked by the site owner.",
+      "type": "object",
+      "properties": {
+        "ipId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ipAddress": { "type": "string", "maxLength": 64 },
+        "reason": { "type": "string", "maxLength": 240 },
+        "blockedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ipId", "ipAddress", "reason", "blockedByUid", "createdAt"]
+    },
+    "HomepageSection": {
+      "title": "HomepageSection",
+      "description": "Admin-managed storefront homepage section row definition.",
+      "type": "object",
+      "properties": {
+        "sectionId": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subtitle": { "type": "string", "maxLength": 200 },
+        "ruleType": { "type": "string", "enum": ["section", "category", "genre", "manual", "all-recent", "download-only"] },
+        "ruleValue": { "type": "string", "maxLength": 120 },
+        "movieIds": { "type": "array" },
+        "sortOrder": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sectionId", "title", "ruleType", "sortOrder", "isActive", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "Movie": {
+      "title": "Movie",
+      "description": "Published or draft movie catalog entry synced live across Preview and Published apps.",
+      "type": "object",
+      "properties": {
+        "movieId": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "languageLabel": { "type": "string", "maxLength": 100 },
+        "year": { "type": "number" },
+        "quality": { "type": "string", "maxLength": 40 },
+        "posterUrl": { "type": "string", "maxLength": 1000 },
+        "sections": { "type": "array" },
+        "categories": { "type": "array" },
+        "genres": { "type": "array" },
+        "cast": { "type": "array" },
+        "duration": { "type": "string", "maxLength": 60 },
+        "synopsis": { "type": "string", "maxLength": 2500 },
+        "server1": { "type": "string", "maxLength": 1000 },
+        "server2": { "type": "string", "maxLength": 1000 },
+        "server3": { "type": "string", "maxLength": 1000 },
+        "downloadLinks": { "type": "array" },
+        "addedAt": { "type": "number" },
+        "rating": { "type": "number" },
+        "releasedDate": { "type": "string", "maxLength": 60 },
+        "publishStatus": { "type": "string", "enum": ["published", "draft"] },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["movieId", "title", "languageLabel", "year", "quality", "posterUrl", "sections", "categories", "genres", "cast", "duration", "synopsis", "server1", "server2", "server3", "downloadLinks", "addedAt", "publishStatus", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "Actor": {
+      "title": "Actor",
+      "description": "Public actor profile record shown in Bollywood and South showcase rows.",
+      "type": "object",
+      "properties": {
+        "actorId": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "industry": { "type": "string", "enum": ["bollywood", "south"] },
+        "avatarUrl": { "type": "string", "maxLength": 1000 },
+        "accentColor": { "type": "string", "maxLength": 40 },
+        "bio": { "type": "string", "maxLength": 1000 },
+        "isActive": { "type": "boolean" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorId", "name", "industry", "avatarUrl", "accentColor", "bio", "isActive", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Storefront navigation category item.",
+      "type": "object",
+      "properties": {
+        "categoryId": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "slug": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 240 },
+        "sortOrder": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["categoryId", "name", "slug", "description", "sortOrder", "isActive", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "Genre": {
+      "title": "Genre",
+      "description": "Storefront movie genre tag.",
+      "type": "object",
+      "properties": {
+        "genreId": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "slug": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 240 },
+        "isActive": { "type": "boolean" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["genreId", "name", "slug", "description", "isActive", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "SiteSetting": {
+      "title": "SiteSetting",
+      "description": "Public storefront configuration setting and cloud catalog sync sentinel.",
+      "type": "object",
+      "properties": {
+        "settingKey": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "settingValue": { "type": "string", "maxLength": 1000 },
+        "isPublic": { "type": "boolean" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["settingKey", "settingValue", "isPublic", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted owner/admin identity record for Firestore RBAC verification.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["super_admin"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Compressed permanent image asset uploaded from the owner computer and cached by servers.",
+      "type": "object",
+      "properties": {
+        "assetId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^img-[a-f0-9]{12}$" },
+        "mimeType": { "type": "string", "enum": ["image/webp", "image/jpeg", "image/png", "image/gif"] },
+        "filename": { "type": "string", "maxLength": 120 },
+        "dataUrl": { "type": "string", "minLength": 32, "maxLength": 750000, "pattern": "^data:image/(webp|jpeg|png|gif);base64,[A-Za-z0-9+/=]+$" },
+        "byteSize": { "type": "number" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["assetId", "mimeType", "filename", "dataUrl", "byteSize", "ownerUid", "createdAt"]
+    },
+    "Ad": {
+      "title": "Ad",
+      "description": "Owner-managed click or banner advertisement shown sequentially on selected storefront zones.",
+      "type": "object",
+      "properties": {
+        "adId": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "adType": { "type": "string", "enum": ["link", "image", "embed"] },
+        "targetUrl": { "type": "string", "maxLength": 1000 },
+        "imageUrl": { "type": "string", "maxLength": 1000 },
+        "htmlCode": { "type": "string", "maxLength": 10000 },
+        "durationSeconds": { "type": "number" },
+        "sortOrder": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "placements": { "type": "array" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adId", "title", "adType", "targetUrl", "imageUrl", "htmlCode", "durationSeconds", "sortOrder", "isActive", "placements", "ownerUid", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/visitors/{visitorId}": {
+      "schema": { "$ref": "#/entities/Visitor" },
+      "description": "Visitor intelligence records synced by the verified site owner."
+    },
+    "/visitorSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/VisitorSession" },
+      "description": "Active and completed visitor sessions."
+    },
+    "/pageViews/{viewId}": {
+      "schema": { "$ref": "#/entities/PageView" },
+      "description": "Page navigation events."
+    },
+    "/downloadEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/DownloadEvent" },
+      "description": "Server-verified download history records."
+    },
+    "/shareEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/ShareEvent" },
+      "description": "Share events and generated referral codes."
+    },
+    "/referralEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/ReferralEvent" },
+      "description": "Attributed referral visits and conversion flags."
+    },
+    "/visitorActivityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/VisitorActivityLog" },
+      "description": "Chronological timeline events including browser-supported capture notices."
+    },
+    "/blockedIps/{ipId}": {
+      "schema": { "$ref": "#/entities/BlockedIp" },
+      "description": "Owner-managed blocked IP addresses."
+    },
+    "/homepageSections/{sectionId}": {
+      "schema": { "$ref": "#/entities/HomepageSection" },
+      "description": "Storefront homepage section rows configured by the owner."
+    },
+    "/movies/{movieId}": {
+      "schema": { "$ref": "#/entities/Movie" },
+      "description": "Public movie catalog entries managed by the owner and streamed live to all views."
+    },
+    "/actors/{actorId}": {
+      "schema": { "$ref": "#/entities/Actor" },
+      "description": "Actor directory shown on Bollywood and South shelves."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Storefront category filters managed by the owner."
+    },
+    "/genres/{genreId}": {
+      "schema": { "$ref": "#/entities/Genre" },
+      "description": "Storefront genre filters managed by the owner."
+    },
+    "/siteSettings/{settingKey}": {
+      "schema": { "$ref": "#/entities/SiteSetting" },
+      "description": "Public branding/configuration settings and cloud catalog seed sentinel."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted owner/admin role records."
+    },
+    "/mediaAssets/{assetId}": {
+      "schema": { "$ref": "#/entities/MediaAsset" },
+      "description": "Immutable compressed uploaded images served persistently across restarts and URLs."
+    },
+    "/ads/{adId}": {
+      "schema": { "$ref": "#/entities/Ad" },
+      "description": "Admin-managed advertisements synced live to storefront with owner-only writes."
+    }
+  }
+}
