@@ -3,6 +3,7 @@ import { Activity, ArrowLeft, Check, Film, ImagePlus, Loader2, Save, Trash2, Upl
 import { adminApi } from '../../services/adminApi';
 import {
   deleteMovieFromCloud,
+  syncMoviesBatchToCloud,
   syncMovieToCloud,
   waitForCloudOwnerConnection,
 } from '../../lib/catalogSync';
@@ -32,7 +33,7 @@ interface AdminMovieFormProps {
   cloudConnected?: boolean;
   cloudBusy?: boolean;
   onConnectCloudSync?: () => void;
-  onSaved: (result?: { cloudSynced: boolean; title: string }) => void;
+  onSaved: (result?: { cloudSynced: boolean; title: string; syncedDuplicateCount?: number }) => void;
   onDeleted?: () => void;
   onCancel: () => void;
 }
@@ -285,10 +286,20 @@ export const AdminMovieForm: React.FC<AdminMovieFormProps> = ({
     try {
       let savedId = editingMovie?.id || '';
       let savedMovieItem: AdminMovieItem | undefined;
+      let syncedMovies: AdminMovieItem[] = [];
+      let syncedIds: string[] = [];
+      let syncedDuplicateCount = 0;
       if (editingMovie) {
         const res = await adminApi.updateMovie(editingMovie.id, payload);
         savedId = res.id || editingMovie.id;
         savedMovieItem = res.movie;
+        syncedDuplicateCount = Number(res.syncedDuplicateCount || 0);
+        if (Array.isArray(res.syncedMovies) && res.syncedMovies.length > 0) {
+          syncedMovies = res.syncedMovies;
+        }
+        if (Array.isArray(res.syncedIds) && res.syncedIds.length > 0) {
+          syncedIds = res.syncedIds;
+        }
       } else {
         const res = await adminApi.createMovie(payload);
         savedId = res.id;
@@ -299,31 +310,44 @@ export const AdminMovieForm: React.FC<AdminMovieFormProps> = ({
         throw new Error('Server did not return a valid movie ID.');
       }
 
+      if (syncedIds.length === 0) {
+        syncedIds = [savedId];
+      }
+
       const cloudReady = await waitForCloudOwnerConnection();
       if (cloudReady) {
-        let targetMovie = savedMovieItem;
-        if (!targetMovie) {
-          const allRecent = await adminApi.getMovies({ pageSize: 500 });
-          targetMovie = allRecent.items.find((m) => m.id === savedId);
+        let moviesToSync = syncedMovies;
+        if (moviesToSync.length === 0 && savedMovieItem) {
+          moviesToSync = [savedMovieItem];
         }
-        if (!targetMovie) {
-          markMoviesPendingCloudSync([savedId]);
+        if (moviesToSync.length === 0) {
+          const allRecent = await adminApi.getMovies({ pageSize: 500 });
+          const idSet = new Set(syncedIds);
+          moviesToSync = allRecent.items.filter((m) => idSet.has(m.id));
+        }
+        if (moviesToSync.length === 0) {
+          markMoviesPendingCloudSync(syncedIds);
           throw new Error(
             'Movie saved locally, but could not load it for Cloud sync. Click Cloud Sync to retry.'
           );
         }
         try {
-          const synced = await syncMovieToCloud(targetMovie);
+          let synced = false;
+          if (moviesToSync.length > 1) {
+            synced = (await syncMoviesBatchToCloud(moviesToSync)) > 0;
+          } else {
+            synced = await syncMovieToCloud(moviesToSync[0]);
+          }
           if (!synced) {
-            markMoviesPendingCloudSync([savedId]);
-            onSaved({ cloudSynced: false, title: payload.title });
+            markMoviesPendingCloudSync(syncedIds);
+            onSaved({ cloudSynced: false, title: payload.title, syncedDuplicateCount });
             return;
           }
-          clearPendingCloudMovieIds([savedId]);
-          onSaved({ cloudSynced: true, title: payload.title });
+          clearPendingCloudMovieIds(syncedIds);
+          onSaved({ cloudSynced: true, title: payload.title, syncedDuplicateCount });
           return;
         } catch (cloudErr) {
-          markMoviesPendingCloudSync([savedId]);
+          markMoviesPendingCloudSync(syncedIds);
           throw new Error(
             cloudErr instanceof Error
               ? `Cloud sync failed (movie saved locally & queued for retry): ${cloudErr.message}`
@@ -332,9 +356,9 @@ export const AdminMovieForm: React.FC<AdminMovieFormProps> = ({
         }
       }
 
-      // Cloud Sync not connected: keep track of unsynced ID so reconnect pushes it automatically
-      markMoviesPendingCloudSync([savedId]);
-      onSaved({ cloudSynced: false, title: payload.title });
+      // Cloud Sync not connected: keep track of unsynced IDs so reconnect pushes every copy automatically
+      markMoviesPendingCloudSync(syncedIds);
+      onSaved({ cloudSynced: false, title: payload.title, syncedDuplicateCount });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save movie.');
     } finally {

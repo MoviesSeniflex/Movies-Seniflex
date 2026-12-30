@@ -29,6 +29,7 @@ import {
   normalizeCloudRuleType,
 } from '../src/utils/catalogLogic.ts';
 import {
+  findMatchingDuplicateMovieIds,
   matchesHomepageSection,
   matchesMovieLinkFilter,
   summarizeMovieLinks,
@@ -1666,6 +1667,82 @@ export function createApiRouter(options: { onBlockedIpsChanged?: () => void } = 
     return cleanIds.map((id) => byId.get(id)).filter((item): item is NonNullable<typeof item> => Boolean(item));
   };
 
+  const findDuplicateMovieIds = (
+    db: ReturnType<typeof getDb>,
+    target: { id: string; title: string; original_title?: string; release_year: number }
+  ): string[] => {
+    const allRows = db
+      .prepare('SELECT id, title, original_title, release_year FROM movies')
+      .all() as Array<{ id: string; title: string; original_title: string; release_year: number }>;
+    return findMatchingDuplicateMovieIds(
+      {
+        id: target.id,
+        title: target.title,
+        originalTitle: target.original_title,
+        releaseYear: target.release_year,
+      },
+      allRows.map((row) => ({
+        id: row.id,
+        title: row.title,
+        originalTitle: row.original_title,
+        releaseYear: row.release_year,
+      }))
+    );
+  };
+
+  const syncDuplicateMovieVideos = (
+    db: ReturnType<typeof getDb>,
+    sourceMovieId: string,
+    targetMovieIds: string[]
+  ): void => {
+    if (targetMovieIds.length === 0) return;
+    const sourceVideos = db
+      .prepare(
+        `SELECT source_name, mp4_url, hls_url, quality, subtitle_url, download_url, provider, status, last_error, is_primary
+         FROM movie_videos WHERE movie_id = ? ORDER BY is_primary DESC, created_at ASC`
+      )
+      .all(sourceMovieId) as Array<{
+      source_name: string;
+      mp4_url: string;
+      hls_url: string;
+      quality: string;
+      subtitle_url: string;
+      download_url: string;
+      provider: string;
+      status: string;
+      last_error: string;
+      is_primary: number;
+    }>;
+
+    const deleteVideosStmt = db.prepare('DELETE FROM movie_videos WHERE movie_id = ?');
+    const insertVideoStmt = db.prepare(`
+      INSERT INTO movie_videos (
+        id, movie_id, source_name, mp4_url, hls_url, quality, subtitle_url, download_url, provider, status, last_error, is_primary
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    for (const dupId of targetMovieIds) {
+      deleteVideosStmt.run(dupId);
+      for (const vid of sourceVideos) {
+        insertVideoStmt.run(
+          makeId('vid'),
+          dupId,
+          vid.source_name,
+          vid.mp4_url,
+          vid.hls_url,
+          vid.quality,
+          vid.subtitle_url,
+          vid.download_url,
+          vid.provider,
+          vid.status,
+          vid.last_error || '',
+          vid.is_primary ? 1 : 0
+        );
+      }
+      syncMovieVideoHealth(dupId);
+    }
+  };
+
   router.get('/admin/movies', (req, res) => {
     const db = getDb();
     const search = String(req.query.search || '').trim().toLowerCase();
@@ -1750,8 +1827,8 @@ export function createApiRouter(options: { onBlockedIpsChanged?: () => void } = 
     }
 
     const filtered = allRows.filter((row) => {
-      const cats = safeJsonArray<string>(row.categories_json, []);
-      const genres = safeJsonArray<string>(row.genres_json, []);
+      const cats = safeJsonArray<string>(row.categories_json, ['Movies']);
+      const genres = safeJsonArray<string>(row.genres_json, ['Drama']);
       const cast = safeJsonArray<string>(row.cast_json, []);
       const sections = safeJsonArray<string>(row.sections_json, ['recently-added']);
       const movieVideos = videosByMovie.get(row.id) || [];
@@ -1992,6 +2069,20 @@ export function createApiRouter(options: { onBlockedIpsChanged?: () => void } = 
     const isFeatured = body.isFeatured !== undefined ? (body.isFeatured ? 1 : 0) : existing.is_featured;
     const quality = ['HD', 'HD-CAM', 'CAM'].includes(body.quality) ? body.quality : existing.quality;
 
+    const duplicateIds = findDuplicateMovieIds(db, existing);
+    const nextOriginalTitle = String(body.originalTitle ?? existing.original_title).trim();
+    const nextReleasedDate = String(body.releasedDate ?? existing.released_date).trim();
+    const nextDuration = String(body.duration ?? existing.duration).trim();
+    const nextCountry = String(body.country ?? existing.country).trim();
+    const nextDirector = String(body.director ?? existing.director).trim();
+    const nextPosterUrl = sanitizeDisplayUrl(String(body.posterUrl ?? existing.poster_url)) || existing.poster_url;
+    const nextBackdropUrl = sanitizeDisplayUrl(String(body.backdropUrl ?? existing.backdrop_url)) || existing.backdrop_url;
+    const nextImdbRating = imdbRating !== null && Number.isFinite(imdbRating) ? imdbRating : null;
+    const nextDescription = String(body.description ?? existing.description).trim();
+    const nextCategoriesJson = JSON.stringify(categories);
+    const nextGenresJson = JSON.stringify(genres);
+    const nextCastJson = JSON.stringify(cast);
+
     db.prepare(`
       UPDATE movies SET
         title = ?, original_title = ?, slug = ?, language_label = ?, release_year = ?,
@@ -2002,27 +2093,63 @@ export function createApiRouter(options: { onBlockedIpsChanged?: () => void } = 
       WHERE id = ?
     `).run(
       title,
-      String(body.originalTitle ?? existing.original_title).trim(),
+      nextOriginalTitle,
       finalSlug,
       languageLabel,
       releaseYear,
-      String(body.releasedDate ?? existing.released_date).trim(),
-      String(body.duration ?? existing.duration).trim(),
-      String(body.country ?? existing.country).trim(),
-      String(body.director ?? existing.director).trim(),
+      nextReleasedDate,
+      nextDuration,
+      nextCountry,
+      nextDirector,
       quality,
-      sanitizeDisplayUrl(String(body.posterUrl ?? existing.poster_url)) || existing.poster_url,
-      sanitizeDisplayUrl(String(body.backdropUrl ?? existing.backdrop_url)) || existing.backdrop_url,
-      imdbRating !== null && Number.isFinite(imdbRating) ? imdbRating : null,
-      String(body.description ?? existing.description).trim(),
+      nextPosterUrl,
+      nextBackdropUrl,
+      nextImdbRating,
+      nextDescription,
       JSON.stringify(sections),
-      JSON.stringify(categories),
-      JSON.stringify(genres),
-      JSON.stringify(cast),
+      nextCategoriesJson,
+      nextGenresJson,
+      nextCastJson,
       isFeatured,
       publishStatus,
       existing.id
     );
+
+    // Keep duplicate entries across other sections synchronized (preserving each copy's own id, slug, sections, and stats)
+    if (duplicateIds.length > 0) {
+      const updateDupStmt = db.prepare(`
+        UPDATE movies SET
+          title = ?, original_title = ?, language_label = ?, release_year = ?,
+          released_date = ?, duration = ?, country = ?, director = ?, quality = ?,
+          poster_url = ?, backdrop_url = ?, imdb_rating = ?, description = ?,
+          categories_json = ?, genres_json = ?, cast_json = ?,
+          is_featured = ?, publish_status = ?, updated_at = datetime('now')
+        WHERE id = ?
+      `);
+      for (const dupId of duplicateIds) {
+        updateDupStmt.run(
+          title,
+          nextOriginalTitle,
+          languageLabel,
+          releaseYear,
+          nextReleasedDate,
+          nextDuration,
+          nextCountry,
+          nextDirector,
+          quality,
+          nextPosterUrl,
+          nextBackdropUrl,
+          nextImdbRating,
+          nextDescription,
+          nextCategoriesJson,
+          nextGenresJson,
+          nextCastJson,
+          isFeatured,
+          publishStatus,
+          dupId
+        );
+      }
+    }
 
     const existingVideos = db
       .prepare('SELECT id, source_name, mp4_url, hls_url, subtitle_url, download_url, is_primary FROM movie_videos WHERE movie_id = ? ORDER BY is_primary DESC, created_at ASC')
@@ -2110,14 +2237,33 @@ export function createApiRouter(options: { onBlockedIpsChanged?: () => void } = 
     }
 
     syncMovieVideoHealth(existing.id);
+    if (duplicateIds.length > 0) {
+      syncDuplicateMovieVideos(db, existing.id, duplicateIds);
+    }
 
     if (req.adminSession) {
-      recordActivity(req.adminSession, `Updated movie "${title}"`, 'movie', existing.id, `Status: ${publishStatus}`);
+      recordActivity(
+        req.adminSession,
+        `Updated movie "${title}"`,
+        'movie',
+        existing.id,
+        duplicateIds.length > 0
+          ? `Status: ${publishStatus} · Synced ${duplicateIds.length} duplicate(s)`
+          : `Status: ${publishStatus}`
+      );
     }
 
     notifyCatalogChanged('movie-updated');
-    const [updatedMovie] = loadAdminMovieItemsByIds(db, [existing.id]);
-    res.json({ ok: true, id: existing.id, movie: updatedMovie });
+    const syncedIds = [existing.id, ...duplicateIds];
+    const syncedMovies = loadAdminMovieItemsByIds(db, syncedIds);
+    res.json({
+      ok: true,
+      id: existing.id,
+      movie: syncedMovies[0],
+      syncedIds,
+      syncedMovies,
+      syncedDuplicateCount: duplicateIds.length,
+    });
   });
 
   router.delete('/admin/movies/:id', requireRole(['super_admin', 'content_manager']), (req: AuthedRequest, res) => {
@@ -2738,11 +2884,34 @@ export function createApiRouter(options: { onBlockedIpsChanged?: () => void } = 
     );
 
     syncMovieVideoHealth(movieId);
+    const movieFull = db
+      .prepare('SELECT id, title, original_title, release_year FROM movies WHERE id = ?')
+      .get(movieId) as { id: string; title: string; original_title: string; release_year: number } | undefined;
+    const duplicateIds = movieFull ? findDuplicateMovieIds(db, movieFull) : [];
+    if (duplicateIds.length > 0) {
+      syncDuplicateMovieVideos(db, movieId, duplicateIds);
+    }
     if (req.adminSession) {
-      recordActivity(req.adminSession, `Added video source for "${movie.title}"`, 'video', id, `${quality} · ${body.provider || 'Seniflex CDN'}`);
+      recordActivity(
+        req.adminSession,
+        `Added video source for "${movie.title}"`,
+        'video',
+        id,
+        duplicateIds.length > 0
+          ? `${quality} · ${body.provider || 'Seniflex CDN'} · Synced ${duplicateIds.length} duplicate(s)`
+          : `${quality} · ${body.provider || 'Seniflex CDN'}`
+      );
     }
     notifyCatalogChanged('video-created');
-    res.status(201).json({ id, ok: true });
+    const syncedIds = [movieId, ...duplicateIds];
+    const syncedMovies = loadAdminMovieItemsByIds(db, syncedIds);
+    res.status(201).json({
+      id,
+      ok: true,
+      syncedIds,
+      syncedMovies,
+      syncedDuplicateCount: duplicateIds.length,
+    });
   });
 
   router.put('/admin/videos/:id', requireRole(['super_admin', 'content_manager']), (req: AuthedRequest, res) => {
@@ -2792,11 +2961,33 @@ export function createApiRouter(options: { onBlockedIpsChanged?: () => void } = 
     );
 
     syncMovieVideoHealth(existing.movie_id);
+    const movieFull = db
+      .prepare('SELECT id, title, original_title, release_year FROM movies WHERE id = ?')
+      .get(existing.movie_id) as { id: string; title: string; original_title: string; release_year: number } | undefined;
+    const duplicateIds = movieFull ? findDuplicateMovieIds(db, movieFull) : [];
+    if (duplicateIds.length > 0) {
+      syncDuplicateMovieVideos(db, existing.movie_id, duplicateIds);
+    }
     if (req.adminSession) {
-      recordActivity(req.adminSession, `Updated video source ${existing.source_name}`, 'video', existing.id, `Status: ${status}`);
+      recordActivity(
+        req.adminSession,
+        `Updated video source ${existing.source_name}`,
+        'video',
+        existing.id,
+        duplicateIds.length > 0
+          ? `Status: ${status} · Synced ${duplicateIds.length} duplicate(s)`
+          : `Status: ${status}`
+      );
     }
     notifyCatalogChanged('video-updated');
-    res.json({ ok: true });
+    const syncedIds = [existing.movie_id, ...duplicateIds];
+    const syncedMovies = loadAdminMovieItemsByIds(db, syncedIds);
+    res.json({
+      ok: true,
+      syncedIds,
+      syncedMovies,
+      syncedDuplicateCount: duplicateIds.length,
+    });
   });
 
   router.delete('/admin/videos/:id', requireRole(['super_admin', 'content_manager']), (req: AuthedRequest, res) => {
@@ -2810,11 +3001,31 @@ export function createApiRouter(options: { onBlockedIpsChanged?: () => void } = 
     }
     db.prepare('DELETE FROM movie_videos WHERE id = ?').run(existing.id);
     syncMovieVideoHealth(existing.movie_id);
+    const movieFull = db
+      .prepare('SELECT id, title, original_title, release_year FROM movies WHERE id = ?')
+      .get(existing.movie_id) as { id: string; title: string; original_title: string; release_year: number } | undefined;
+    const duplicateIds = movieFull ? findDuplicateMovieIds(db, movieFull) : [];
+    if (duplicateIds.length > 0) {
+      syncDuplicateMovieVideos(db, existing.movie_id, duplicateIds);
+    }
     if (req.adminSession) {
-      recordActivity(req.adminSession, `Deleted video source "${existing.source_name}"`, 'video', existing.id, '');
+      recordActivity(
+        req.adminSession,
+        `Deleted video source "${existing.source_name}"`,
+        'video',
+        existing.id,
+        duplicateIds.length > 0 ? `Synced ${duplicateIds.length} duplicate(s)` : ''
+      );
     }
     notifyCatalogChanged('video-deleted');
-    res.json({ ok: true });
+    const syncedIds = [existing.movie_id, ...duplicateIds];
+    const syncedMovies = loadAdminMovieItemsByIds(db, syncedIds);
+    res.json({
+      ok: true,
+      syncedIds,
+      syncedMovies,
+      syncedDuplicateCount: duplicateIds.length,
+    });
   });
 
   router.post('/admin/videos/probe', async (req: AuthedRequest, res) => {

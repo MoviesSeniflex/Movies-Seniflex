@@ -8,7 +8,6 @@ import React, {
 } from 'react';
 import Hls from 'hls.js';
 import {
-  Check,
   ExternalLink,
   Loader2,
   Maximize,
@@ -22,6 +21,13 @@ import {
   X,
 } from 'lucide-react';
 import { resolvePlaybackSource } from '../utils/adminLogic';
+import {
+  formatHeightQualityLabel,
+  PlayerQualityOption,
+  PlayerSubtitleOption,
+  SLEEP_TIMER_PRESETS,
+} from '../utils/playerSettingsLogic';
+import { PlayerSettingsMenu } from './PlayerSettingsMenu';
 import { YouTubeCleanPlayer } from './YouTubeCleanPlayer';
 
 export type ServerKey = 'server1' | 'server2' | 'server3';
@@ -45,9 +51,18 @@ interface CustomVideoPlayerProps {
   onSelectServer: (key: ServerKey) => void;
   onClose?: () => void;
   autoPlay?: boolean;
+  subtitleUrl?: string;
 }
 
-const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const ANNOTATIONS_STORAGE_KEY = 'seniflex_player_annotations';
+
+function readStoredAnnotations(): boolean {
+  try {
+    return window.localStorage.getItem(ANNOTATIONS_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
@@ -73,13 +88,17 @@ export const CustomVideoPlayer = forwardRef<CustomVideoPlayerHandle, CustomVideo
       onSelectServer,
       onClose,
       autoPlay = true,
+      subtitleUrl,
     },
     ref
   ) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const videoRef = useRef<HTMLVideoElement>(null);
+    const hlsRef = useRef<Hls | null>(null);
     const progressRef = useRef<HTMLDivElement>(null);
     const hideTimerRef = useRef<number | null>(null);
+    const toastTimerRef = useRef<number | null>(null);
+    const sleepPresetRef = useRef<string>('off');
 
     const [forceEmbedFallback, setForceEmbedFallback] = useState(false);
     const [playerError, setPlayerError] = useState<string | null>(null);
@@ -91,11 +110,52 @@ export const CustomVideoPlayer = forwardRef<CustomVideoPlayerHandle, CustomVideo
     const [volume, setVolume] = useState(1);
     const [isMuted, setIsMuted] = useState(false);
     const [playbackRate, setPlaybackRate] = useState(1);
+    const [annotationsEnabled, setAnnotationsEnabled] = useState<boolean>(readStoredAnnotations);
+    const [subtitles, setSubtitles] = useState<PlayerSubtitleOption[]>([]);
+    const [selectedSubtitleId, setSelectedSubtitleId] = useState<string>('off');
+    const [sleepPresetId, setSleepPresetId] = useState<string>('off');
+    const [sleepRemainingSeconds, setSleepRemainingSeconds] = useState<number | null>(null);
+    const [qualityOptions, setQualityOptions] = useState<PlayerQualityOption[]>([
+      { id: 'auto', label: 'Auto' },
+    ]);
+    const [selectedQualityId, setSelectedQualityId] = useState<string>('auto');
+    const [detectedAutoQualityLabel, setDetectedAutoQualityLabel] = useState<string>('');
+    const [statusToast, setStatusToast] = useState<string | null>(null);
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [controlsVisible, setControlsVisible] = useState(true);
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [isSeeking, setIsSeeking] = useState(false);
     const [hoverRatio, setHoverRatio] = useState<number | null>(null);
+
+    useEffect(() => {
+      sleepPresetRef.current = sleepPresetId;
+    }, [sleepPresetId]);
+
+    const showToast = useCallback((message: string) => {
+      if (toastTimerRef.current) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      setStatusToast(message);
+      toastTimerRef.current = window.setTimeout(() => {
+        setStatusToast(null);
+      }, 2400);
+    }, []);
+
+    const syncTextTracksList = useCallback(() => {
+      const video = videoRef.current;
+      if (!video) return;
+      const list: PlayerSubtitleOption[] = [];
+      for (let i = 0; i < video.textTracks.length; i += 1) {
+        const track = video.textTracks[i];
+        if (!track) continue;
+        list.push({
+          id: `track-${i}`,
+          label: track.label || track.language || `Track ${i + 1}`,
+          lang: track.language || undefined,
+        });
+      }
+      setSubtitles(list);
+    }, []);
 
     const resolvedSource = resolvePlaybackSource(currentUrl);
     const activeMode =
@@ -164,6 +224,11 @@ export const CustomVideoPlayer = forwardRef<CustomVideoPlayerHandle, CustomVideo
       setCurrentTime(0);
       setDuration(0);
       setBufferedEnd(0);
+      setSubtitles([]);
+      setSelectedSubtitleId('off');
+      setQualityOptions([{ id: 'auto', label: 'Auto' }]);
+      setSelectedQualityId('auto');
+      setDetectedAutoQualityLabel('');
     }, [currentUrl, activeServer]);
 
     useEffect(() => {
@@ -183,12 +248,35 @@ export const CustomVideoPlayer = forwardRef<CustomVideoPlayerHandle, CustomVideo
       if (activeMode === 'hls') {
         if (Hls.isSupported()) {
           hls = new Hls({ enableWorker: true });
+          hlsRef.current = hls;
           hls.loadSource(resolvedSource.src);
           hls.attachMedia(video);
-          hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
+            const seen = new Set<number>();
+            const opts: PlayerQualityOption[] = [];
+            data.levels.forEach((lvl, idx) => {
+              const label =
+                formatHeightQualityLabel(lvl.height) ||
+                (lvl.bitrate ? `${Math.round(lvl.bitrate / 1000)}k` : `Level ${idx + 1}`);
+              const height = lvl.height || 0;
+              if (height > 0 && seen.has(height)) return;
+              if (height > 0) seen.add(height);
+              opts.push({
+                id: `hls-${idx}`,
+                label,
+                height,
+              });
+            });
+            opts.sort((a, b) => (b.height || 0) - (a.height || 0));
+            setQualityOptions([{ id: 'auto', label: 'Auto' }, ...opts]);
             if (autoPlay) {
               video.play().catch(() => {});
             }
+          });
+          hls.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
+            const lvl = hls?.levels?.[data.level];
+            const label = formatHeightQualityLabel(lvl?.height);
+            if (label) setDetectedAutoQualityLabel(label);
           });
           hls.on(Hls.Events.ERROR, (_event, data) => {
             if (data.fatal) {
@@ -206,6 +294,7 @@ export const CustomVideoPlayer = forwardRef<CustomVideoPlayerHandle, CustomVideo
           setPlayerError('HLS playback is not supported in this browser.');
         }
       } else {
+        hlsRef.current = null;
         video.src = resolvedSource.src;
         video.load();
         if (autoPlay) {
@@ -214,7 +303,10 @@ export const CustomVideoPlayer = forwardRef<CustomVideoPlayerHandle, CustomVideo
       }
 
       return () => {
-        if (hls) hls.destroy();
+        if (hls) {
+          hls.destroy();
+          if (hlsRef.current === hls) hlsRef.current = null;
+        }
       };
     }, [activeMode, resolvedSource.src, autoPlay]);
 
@@ -245,6 +337,103 @@ export const CustomVideoPlayer = forwardRef<CustomVideoPlayerHandle, CustomVideo
         if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
       };
     }, [isPlaying, settingsOpen, isSeeking, scheduleHideControls]);
+
+    useEffect(() => {
+      return () => {
+        if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      };
+    }, []);
+
+    useEffect(() => {
+      if (sleepRemainingSeconds === null || sleepRemainingSeconds <= 0) return;
+      const id = window.setInterval(() => {
+        setSleepRemainingSeconds((prev) => {
+          if (prev === null) return null;
+          if (prev <= 1) {
+            videoRef.current?.pause();
+            setSleepPresetId('off');
+            showToast('Sleep timer ended — playback paused');
+            return null;
+          }
+          return prev - 1;
+        });
+      }, 1000);
+      return () => window.clearInterval(id);
+    }, [sleepRemainingSeconds !== null, showToast]);
+
+    useEffect(() => {
+      if (settingsOpen) syncTextTracksList();
+    }, [settingsOpen, syncTextTracksList]);
+
+    const handleToggleAnnotations = () => {
+      setAnnotationsEnabled((prev) => {
+        const next = !prev;
+        try {
+          window.localStorage.setItem(ANNOTATIONS_STORAGE_KEY, next ? '1' : '0');
+        } catch {
+          // ignore
+        }
+        showToast(next ? 'Annotations: On' : 'Annotations: Off');
+        return next;
+      });
+    };
+
+    const handleSelectSubtitle = (trackId: string) => {
+      setSelectedSubtitleId(trackId);
+      const video = videoRef.current;
+      if (!video) return;
+      for (let i = 0; i < video.textTracks.length; i += 1) {
+        const track = video.textTracks[i];
+        if (!track) continue;
+        track.mode = trackId === `track-${i}` ? 'showing' : 'disabled';
+      }
+      if (trackId === 'off') {
+        showToast('Subtitles/CC: Off');
+      } else {
+        const matched = subtitles.find((t) => t.id === trackId);
+        showToast(`Subtitles/CC: ${matched?.label || 'On'}`);
+      }
+    };
+
+    const handleSelectSleepPreset = (presetId: string) => {
+      setSleepPresetId(presetId);
+      const preset = SLEEP_TIMER_PRESETS.find((p) => p.id === presetId);
+      if (!preset || preset.seconds === null) {
+        setSleepRemainingSeconds(null);
+        showToast('Sleep timer: Off');
+      } else if (preset.seconds === -1) {
+        setSleepRemainingSeconds(null);
+        showToast('Sleep timer: End of video');
+      } else {
+        setSleepRemainingSeconds(preset.seconds);
+        showToast(`Sleep timer set for ${preset.label}`);
+      }
+    };
+
+    const handleSelectPlaybackRate = (rate: number) => {
+      setPlaybackRate(rate);
+      showToast(rate === 1 ? 'Playback speed: Normal' : `Playback speed: ${rate}x`);
+    };
+
+    const handleSelectQuality = (qualityId: string) => {
+      setSelectedQualityId(qualityId);
+      const hls = hlsRef.current;
+      if (hls) {
+        if (qualityId === 'auto') {
+          hls.currentLevel = -1;
+          showToast('Quality: Auto');
+        } else if (qualityId.startsWith('hls-')) {
+          const idx = Number(qualityId.slice(4));
+          if (Number.isFinite(idx)) {
+            hls.currentLevel = idx;
+            const opt = qualityOptions.find((o) => o.id === qualityId);
+            showToast(`Quality: ${opt?.label || 'Selected'}`);
+          }
+        }
+      } else if (qualityId === 'auto') {
+        showToast('Quality: Auto');
+      }
+    };
 
     const togglePlay = () => {
       const video = videoRef.current;
@@ -431,18 +620,38 @@ export const CustomVideoPlayer = forwardRef<CustomVideoPlayerHandle, CustomVideo
               playsInline
               poster={posterUrl}
               crossOrigin="anonymous"
-              onClick={togglePlay}
+              onClick={() => {
+                if (settingsOpen) {
+                  setSettingsOpen(false);
+                  return;
+                }
+                togglePlay();
+              }}
               onDoubleClick={toggleFullscreen}
               onPlay={() => {
                 setIsPlaying(true);
                 setIsBuffering(false);
               }}
               onPause={() => setIsPlaying(false)}
+              onEnded={() => {
+                setIsPlaying(false);
+                if (sleepPresetRef.current === 'end') {
+                  setSleepPresetId('off');
+                  setSleepRemainingSeconds(null);
+                  showToast('Sleep timer ended');
+                }
+              }}
               onWaiting={() => setIsBuffering(true)}
               onCanPlay={() => setIsBuffering(false)}
               onPlaying={() => setIsBuffering(false)}
               onLoadedMetadata={(e) => {
-                setDuration(e.currentTarget.duration || 0);
+                const v = e.currentTarget;
+                setDuration(v.duration || 0);
+                const autoLabel = formatHeightQualityLabel(v.videoHeight);
+                if (autoLabel) {
+                  setDetectedAutoQualityLabel((prev) => prev || autoLabel);
+                }
+                syncTextTracksList();
               }}
               onTimeUpdate={(e) => {
                 const v = e.currentTarget;
@@ -459,7 +668,16 @@ export const CustomVideoPlayer = forwardRef<CustomVideoPlayerHandle, CustomVideo
               }}
               className="w-full h-full object-contain bg-black cursor-pointer"
               data-testid="movie-video-player"
-            />
+            >
+              {subtitleUrl && (
+                <track
+                  kind="subtitles"
+                  src={subtitleUrl}
+                  label="Subtitles"
+                  srcLang="en"
+                />
+              )}
+            </video>
 
             {/* Center Loading Spinner (matches reference video) */}
             {isBuffering && !playerError && (
@@ -468,6 +686,23 @@ export const CustomVideoPlayer = forwardRef<CustomVideoPlayerHandle, CustomVideo
                   className="w-10 h-10 text-white/90 animate-spin drop-shadow-lg"
                   aria-hidden="true"
                 />
+              </div>
+            )}
+
+            {/* Subtle Player Toast (settings feedback / sleep timer ended) */}
+            {statusToast && (
+              <div
+                role="status"
+                className="pointer-events-none absolute top-3 left-3 z-30 px-3 py-1 rounded-full bg-black/80 border border-white/15 text-[11px] font-medium text-white shadow-lg whitespace-nowrap max-w-[calc(100%-268px)] truncate"
+              >
+                {statusToast}
+              </div>
+            )}
+
+            {/* Subtle Annotations Badge when toggled On */}
+            {annotationsEnabled && isPlaying && !statusToast && (
+              <div className="pointer-events-none absolute top-3 left-3 z-20 px-2.5 py-1 rounded-md bg-black/65 border border-white/15 text-[11px] font-medium text-white/90 max-w-[calc(100%-268px)] truncate">
+                {title}
               </div>
             )}
 
@@ -503,70 +738,28 @@ export const CustomVideoPlayer = forwardRef<CustomVideoPlayerHandle, CustomVideo
               </div>
             )}
 
-            {/* Settings Popover (Server / Quality & Speed) */}
-            {settingsOpen && (
-              <div
-                className="absolute right-3 bottom-[68px] z-30 w-52 rounded-xl bg-[#0d1320]/95 backdrop-blur-md border border-white/15 shadow-2xl p-2 text-xs text-[#f8fafc] space-y-2"
-                onClick={(e) => e.stopPropagation()}
-              >
-                {availableServers.length > 0 && (
-                  <div className="space-y-1">
-                    <p className="px-2 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-[#94a3b8]">
-                      Playback Server
-                    </p>
-                    {availableServers.map((srv) => {
-                      const active = srv.key === activeServer;
-                      return (
-                        <button
-                          key={srv.key}
-                          type="button"
-                          onClick={() => {
-                            onSelectServer(srv.key);
-                            setSettingsOpen(false);
-                          }}
-                          className={`w-full flex items-center justify-between px-2 py-1.5 rounded-lg text-left transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-[#4ade80]/15 text-[#4ade80] font-semibold'
-                              : 'hover:bg-white/10 text-[#cbd5e1]'
-                          }`}
-                        >
-                          <span className="truncate">{srv.label}</span>
-                          {active && <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                <div className="border-t border-white/10 pt-2 space-y-1">
-                  <p className="px-2 text-[10px] font-bold uppercase tracking-wider text-[#94a3b8]">
-                    Speed
-                  </p>
-                  <div className="grid grid-cols-3 gap-1 px-1 pb-1">
-                    {SPEED_OPTIONS.map((rate) => {
-                      const active = playbackRate === rate;
-                      return (
-                        <button
-                          key={rate}
-                          type="button"
-                          onClick={() => {
-                            setPlaybackRate(rate);
-                            setSettingsOpen(false);
-                          }}
-                          className={`py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-[#4ade80] text-[#0e131f]'
-                              : 'bg-white/5 hover:bg-white/15 text-[#cbd5e1]'
-                          }`}
-                        >
-                          {rate}x
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            )}
+            {/* Settings Popover */}
+            <PlayerSettingsMenu
+              open={settingsOpen}
+              onClose={() => setSettingsOpen(false)}
+              annotationsEnabled={annotationsEnabled}
+              onToggleAnnotations={handleToggleAnnotations}
+              subtitles={subtitles}
+              selectedSubtitleId={selectedSubtitleId}
+              onSelectSubtitle={handleSelectSubtitle}
+              sleepPresetId={sleepPresetId}
+              sleepRemainingSeconds={sleepRemainingSeconds}
+              onSelectSleepPreset={handleSelectSleepPreset}
+              playbackRate={playbackRate}
+              onSelectPlaybackRate={handleSelectPlaybackRate}
+              qualityOptions={qualityOptions}
+              selectedQualityId={selectedQualityId}
+              detectedAutoQualityLabel={detectedAutoQualityLabel}
+              onSelectQuality={handleSelectQuality}
+              availableServers={availableServers}
+              activeServer={activeServer}
+              onSelectServer={onSelectServer}
+            />
 
             {/* Sleek Custom Bottom Control Bar (matches reference video) */}
             <div

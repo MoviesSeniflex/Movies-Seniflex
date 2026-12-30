@@ -499,3 +499,43 @@ export function matchesHomepageSection(
   }
 }
 
+export function normalizeMovieMatchTitle(title: string | null | undefined): string {
+  return String(title || '')
+    .toLowerCase()
+    .replace(/[:\-_.,'"!&()[\]/\\|]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export interface MovieIdentityLike {
+  id: string;
+  title: string;
+  originalTitle?: string | null;
+  releaseYear: number;
+}
+
+export function findMatchingDuplicateMovieIds(
+  target: MovieIdentityLike,
+  candidates: MovieIdentityLike[]
+): string[] {
+  const targetYear = Math.round(Number(target.releaseYear) || 0);
+  const targetKeys = new Set<string>();
+  const normTitle = normalizeMovieMatchTitle(target.title);
+  const normOrig = normalizeMovieMatchTitle(target.originalTitle);
+  if (normTitle) targetKeys.add(normTitle);
+  if (normOrig) targetKeys.add(normOrig);
+  if (targetKeys.size === 0 || targetYear < 1900 || targetYear > 2100) return [];
+
+  const matched = new Set<string>();
+  for (const candidate of candidates) {
+    if (!candidate || candidate.id === target.id) continue;
+    const candYear = Math.round(Number(candidate.releaseYear) || 0);
+    if (candYear !== targetYear) continue;
+    const candTitle = normalizeMovieMatchTitle(candidate.title);
+    const candOrig = normalizeMovieMatchTitle(candidate.originalTitle);
+    if ((candTitle && targetKeys.has(candTitle)) || (candOrig && targetKeys.has(candOrig))) {
+      matched.add(candidate.id);
+    }
+  }
+  return Array.from(matched);
+}

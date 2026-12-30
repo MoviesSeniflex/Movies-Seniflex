@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -57,6 +57,7 @@ export const AdminMoviesTable: React.FC<AdminMoviesTableProps> = ({
   const [data, setData] = useState<AdminMoviesResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const moviesRequestRef = useRef(0);
 
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('');
@@ -132,6 +133,7 @@ export const AdminMoviesTable: React.FC<AdminMoviesTableProps> = ({
   };
 
   const loadMovies = async () => {
+    const reqId = ++moviesRequestRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -146,15 +148,19 @@ export const AdminMoviesTable: React.FC<AdminMoviesTableProps> = ({
         page,
         pageSize: 8,
       });
+      if (reqId !== moviesRequestRef.current) return;
       setData(res);
       setSelectedIds([]);
       if (!search && !category && !language && !year && !status && !linkStatus && !sectionFilter) {
         setTotalCatalogCount(res.total);
       }
     } catch (err) {
+      if (reqId !== moviesRequestRef.current) return;
       setError(err instanceof Error ? err.message : 'Failed to load movies.');
     } finally {
-      setLoading(false);
+      if (reqId === moviesRequestRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -347,9 +353,29 @@ export const AdminMoviesTable: React.FC<AdminMoviesTableProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-display text-lg font-bold text-[#f8fafc]">All Movies</h2>
-          <p className="text-xs text-[#94a3b8] tabular-nums">
-            {data ? `${data.total} catalog entries in database` : 'Loading catalog...'}
-          </p>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-[#94a3b8] tabular-nums">
+            <span>
+              {!data
+                ? 'Loading catalog...'
+                : sectionFilter
+                ? `${data.total} movie${data.total === 1 ? '' : 's'} in "${
+                    sections.find((s) => s.id === sectionFilter)?.title || sectionFilter
+                  }"`
+                : `${data.total} catalog entries in database`}
+            </span>
+            {sectionFilter && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSectionFilter('');
+                  setPage(1);
+                }}
+                className="text-[11px] font-semibold text-[#14b8a6] hover:underline cursor-pointer"
+              >
+                Show all
+              </button>
+            )}
+          </div>
         </div>
 
         {canManageMovies && (
@@ -464,7 +490,11 @@ export const AdminMoviesTable: React.FC<AdminMoviesTableProps> = ({
             aria-label="Filter by homepage section"
             value={sectionFilter}
             onChange={(e) => {
-              setSectionFilter(e.target.value);
+              const nextSection = e.target.value;
+              setSectionFilter(nextSection);
+              if (nextSection) {
+                setDeleteSectionId(nextSection);
+              }
               setPage(1);
             }}
             className="rounded-lg bg-[#0e131f] border border-white/10 px-3 py-2 text-xs text-[#f8fafc] focus:outline-none focus:border-[#14b8a6]"
@@ -556,7 +586,18 @@ export const AdminMoviesTable: React.FC<AdminMoviesTableProps> = ({
             <select
               aria-label="Select section for bulk delete"
               value={deleteSectionId}
-              onChange={(e) => setDeleteSectionId(e.target.value)}
+              onChange={(e) => {
+                const nextSection = e.target.value;
+                setDeleteSectionId(nextSection);
+                setSectionFilter(nextSection);
+                setSearch('');
+                setCategory('');
+                setLanguage('');
+                setYear('');
+                setStatus('');
+                setLinkStatus('');
+                setPage(1);
+              }}
               className="rounded-lg bg-[#0e131f] border border-white/10 px-3 py-1.5 text-xs text-[#f8fafc] focus:outline-none focus:border-red-400 min-w-[190px]"
             >
               {sections.length === 0 ? (
@@ -962,6 +1003,7 @@ export const AdminMoviesTable: React.FC<AdminMoviesTableProps> = ({
       <AdminCsvImportModal
         open={csvImportOpen}
         existingTitles={existingCatalogTitles}
+        availableSections={sections}
         onClose={() => setCsvImportOpen(false)}
         onImported={(count, cloudSynced) => {
           setImportNotice(

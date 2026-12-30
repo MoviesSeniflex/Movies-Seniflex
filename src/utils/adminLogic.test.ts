@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  findMatchingDuplicateMovieIds,
   matchesHomepageSection,
   matchesMovieLinkFilter,
+  normalizeMovieMatchTitle,
   summarizeMovieLinks,
 } from './adminLogic.ts';
 
@@ -116,4 +118,35 @@ test('matchesHomepageSection mirrors homepage section rules', () => {
   assert.equal(matchesHomepageSection(movie, { id: 'man', ruleType: 'manual', movieIds: ['m1'] }), true);
   assert.equal(matchesHomepageSection(movie, { id: 'man2', ruleType: 'manual', movieIds: ['other'] }), false);
   assert.equal(matchesHomepageSection(movie, { id: 'custom-sec', ruleType: 'manual', movieIds: [] }), true);
+});
+
+test('normalizeMovieMatchTitle and findMatchingDuplicateMovieIds match same movies across sections safely', () => {
+  assert.equal(normalizeMovieMatchTitle('Jumanji : Open world'), 'jumanji open world');
+  assert.equal(normalizeMovieMatchTitle('  Jumanji:  Open-World  '), 'jumanji open world');
+  assert.equal(normalizeMovieMatchTitle('Golmal 5'), 'golmal 5');
+
+  const target = {
+    id: 'm1',
+    title: 'Jumanji : Open world',
+    originalTitle: 'Jumanji: Open World',
+    releaseYear: 2026,
+  };
+  const candidates = [
+    target,
+    { id: 'm2', title: 'jumanji: open world', originalTitle: '', releaseYear: 2026 },
+    { id: 'm3', title: 'Jumanji - Open World', originalTitle: 'Jumanji - Open World', releaseYear: 2026 },
+    { id: 'm4', title: 'Jumanji : Open world', originalTitle: '', releaseYear: 2025 },
+    { id: 'm5', title: 'Jumanji: Open World 2', originalTitle: '', releaseYear: 2026 },
+    { id: 'm6', title: 'Other Title', originalTitle: 'Jumanji: Open World', releaseYear: 2026 },
+  ];
+
+  assert.deepEqual(findMatchingDuplicateMovieIds(target, candidates), ['m2', 'm3', 'm6']);
+  assert.deepEqual(
+    findMatchingDuplicateMovieIds({ id: 'x', title: '   ', releaseYear: 2026 }, candidates),
+    []
+  );
+  assert.deepEqual(
+    findMatchingDuplicateMovieIds({ id: 'x', title: 'Golmal 5', releaseYear: 0 }, candidates),
+    []
+  );
 });

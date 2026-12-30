@@ -212,7 +212,14 @@ export const adminApi = {
       true
     ),
   updateMovie: (id: string, payload: Partial<MovieFormPayload>) =>
-    apiRequest<{ id: string; ok: boolean; movie?: AdminMovieItem }>(
+    apiRequest<{
+      id: string;
+      ok: boolean;
+      movie?: AdminMovieItem;
+      syncedIds?: string[];
+      syncedMovies?: AdminMovieItem[];
+      syncedDuplicateCount?: number;
+    }>(
       `/api/admin/movies/${encodeURIComponent(id)}`,
       { method: 'PUT', body: JSON.stringify(payload) },
       true
@@ -350,7 +357,13 @@ export const adminApi = {
     status: string;
     isPrimary: boolean;
   }) =>
-    apiRequest<{ id: string; ok: boolean }>(
+    apiRequest<{
+      id: string;
+      ok: boolean;
+      syncedIds?: string[];
+      syncedMovies?: AdminMovieItem[];
+      syncedDuplicateCount?: number;
+    }>(
       '/api/admin/videos',
       { method: 'POST', body: JSON.stringify(body) },
       true
@@ -369,13 +382,23 @@ export const adminApi = {
       isPrimary: boolean;
     }>
   ) =>
-    apiRequest<{ ok: boolean }>(
+    apiRequest<{
+      ok: boolean;
+      syncedIds?: string[];
+      syncedMovies?: AdminMovieItem[];
+      syncedDuplicateCount?: number;
+    }>(
       `/api/admin/videos/${encodeURIComponent(id)}`,
       { method: 'PUT', body: JSON.stringify(body) },
       true
     ),
   deleteVideo: (id: string) =>
-    apiRequest<{ ok: boolean }>(
+    apiRequest<{
+      ok: boolean;
+      syncedIds?: string[];
+      syncedMovies?: AdminMovieItem[];
+      syncedDuplicateCount?: number;
+    }>(
       `/api/admin/videos/${encodeURIComponent(id)}`,
       { method: 'DELETE' },
       true

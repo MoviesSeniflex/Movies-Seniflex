@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Check,
   Loader2,
   Maximize,
   Minimize,
@@ -12,6 +11,14 @@ import {
   X,
 } from 'lucide-react';
 import type { ServerKey, ServerOption } from './CustomVideoPlayer';
+import { PlayerSettingsMenu } from './PlayerSettingsMenu';
+import {
+  buildYouTubeQualityOptions,
+  mapYouTubeQualityCode,
+  PlayerQualityOption,
+  PlayerSubtitleOption,
+  SLEEP_TIMER_PRESETS,
+} from '../utils/playerSettingsLogic';
 
 interface YTPlayerInstance {
   playVideo: () => void;
@@ -25,6 +32,14 @@ interface YTPlayerInstance {
   getDuration: () => number;
   getVideoLoadedFraction: () => number;
   getPlayerState: () => number;
+  getAvailableQualityLevels?: () => string[];
+  getPlaybackQuality?: () => string;
+  setPlaybackQuality?: (quality: string) => void;
+  setPlaybackQualityRange?: (min: string, max: string) => void;
+  loadModule?: (moduleName: string) => void;
+  unloadModule?: (moduleName: string) => void;
+  getOption?: (moduleName: string, optionName: string) => unknown;
+  setOption?: (moduleName: string, optionName: string, value: unknown) => void;
   destroy: () => void;
 }
 
@@ -40,6 +55,7 @@ interface YTGlobal {
       events?: {
         onReady?: (event: { target: YTPlayerInstance }) => void;
         onStateChange?: (event: { data: number; target: YTPlayerInstance }) => void;
+        onPlaybackQualityChange?: (event: { data: string; target: YTPlayerInstance }) => void;
         onError?: () => void;
       };
     }
@@ -107,7 +123,15 @@ function loadYouTubeIframeApi(): Promise<YTGlobal> {
   return ytApiPromise;
 }
 
-const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const ANNOTATIONS_STORAGE_KEY = 'seniflex_player_annotations';
+
+function readStoredAnnotations(): boolean {
+  try {
+    return window.localStorage.getItem(ANNOTATIONS_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
@@ -161,11 +185,80 @@ export const YouTubeCleanPlayer: React.FC<YouTubeCleanPlayerProps> = ({
   const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1);
+  const [annotationsEnabled, setAnnotationsEnabled] = useState<boolean>(readStoredAnnotations);
+  const [subtitles, setSubtitles] = useState<PlayerSubtitleOption[]>([]);
+  const [selectedSubtitleId, setSelectedSubtitleId] = useState<string>('off');
+  const [sleepPresetId, setSleepPresetId] = useState<string>('off');
+  const [sleepRemainingSeconds, setSleepRemainingSeconds] = useState<number | null>(null);
+  const [qualityOptions, setQualityOptions] = useState<PlayerQualityOption[]>([
+    { id: 'auto', label: 'Auto' },
+  ]);
+  const [selectedQualityId, setSelectedQualityId] = useState<string>('auto');
+  const [detectedAutoQualityLabel, setDetectedAutoQualityLabel] = useState<string>('');
+  const [statusToast, setStatusToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const sleepPresetRef = useRef<string>('off');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [isSeeking, setIsSeeking] = useState(false);
   const [hoverRatio, setHoverRatio] = useState<number | null>(null);
+
+  useEffect(() => {
+    sleepPresetRef.current = sleepPresetId;
+  }, [sleepPresetId]);
+
+  const showToast = useCallback((message: string) => {
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setStatusToast(message);
+    toastTimerRef.current = window.setTimeout(() => {
+      setStatusToast(null);
+    }, 2400);
+  }, []);
+
+  const refreshYouTubeTracksAndQualities = useCallback((target?: YTPlayerInstance | null) => {
+    const p = target || playerRef.current;
+    if (!p) return;
+    try {
+      const levels = p.getAvailableQualityLevels?.();
+      if (Array.isArray(levels) && levels.length > 0) {
+        setQualityOptions(buildYouTubeQualityOptions(levels));
+      }
+      const currentQuality = p.getPlaybackQuality?.();
+      if (currentQuality && currentQuality !== 'unknown') {
+        const mapped = mapYouTubeQualityCode(currentQuality);
+        if (mapped.label && mapped.label !== 'Auto') {
+          setDetectedAutoQualityLabel(mapped.label);
+        }
+      }
+    } catch {
+      // ignore API query errors
+    }
+
+    try {
+      const rawTracks =
+        (p.getOption?.('captions', 'tracklist') as Array<Record<string, unknown>> | undefined) ||
+        (p.getOption?.('cc', 'tracklist') as Array<Record<string, unknown>> | undefined);
+      if (Array.isArray(rawTracks)) {
+        const parsed: PlayerSubtitleOption[] = [];
+        const seen = new Set<string>();
+        for (const t of rawTracks) {
+          if (!t || typeof t !== 'object') continue;
+          const lang = String(t.languageCode || '').trim();
+          const name = String(t.displayName || t.languageName || lang || 'Captions').trim();
+          const id = lang || name.toLowerCase();
+          if (!id || seen.has(id)) continue;
+          seen.add(id);
+          parsed.push({ id, label: name, lang: lang || undefined });
+        }
+        setSubtitles(parsed);
+      }
+    } catch {
+      // ignore caption list query errors
+    }
+  }, []);
 
   const scheduleHideControls = useCallback(() => {
     if (hideTimerRef.current) {
@@ -190,6 +283,11 @@ export const YouTubeCleanPlayer: React.FC<YouTubeCleanPlayerProps> = ({
     setCurrentTime(0);
     setDuration(0);
     setBufferedRatio(0);
+    setSubtitles([]);
+    setSelectedSubtitleId('off');
+    setQualityOptions([{ id: 'auto', label: 'Auto' }]);
+    setSelectedQualityId('auto');
+    setDetectedAutoQualityLabel('');
 
     loadYouTubeIframeApi()
       .then((YT) => {
@@ -224,6 +322,21 @@ export const YouTubeCleanPlayer: React.FC<YouTubeCleanPlayerProps> = ({
               setPlayerReady(true);
               const d = event.target.getDuration?.() || 0;
               if (d > 0) setDuration(d);
+              try {
+                event.target.setPlaybackRate(playbackRate);
+              } catch {
+                // ignore
+              }
+              try {
+                if (annotationsEnabled) {
+                  event.target.loadModule?.('annotations');
+                } else {
+                  event.target.unloadModule?.('annotations');
+                }
+              } catch {
+                // ignore
+              }
+              refreshYouTubeTracksAndQualities(event.target);
               if (autoPlay) {
                 try {
                   event.target.playVideo();
@@ -233,6 +346,14 @@ export const YouTubeCleanPlayer: React.FC<YouTubeCleanPlayerProps> = ({
               } else {
                 setIsBuffering(false);
               }
+            },
+            onPlaybackQualityChange: (event) => {
+              if (cancelled) return;
+              const mapped = mapYouTubeQualityCode(event.data);
+              if (mapped.label && mapped.label !== 'Auto') {
+                setDetectedAutoQualityLabel(mapped.label);
+              }
+              refreshYouTubeTracksAndQualities(event.target);
             },
             onStateChange: (event) => {
               if (cancelled) return;
@@ -245,6 +366,7 @@ export const YouTubeCleanPlayer: React.FC<YouTubeCleanPlayerProps> = ({
                 setIsEnded(false);
                 const d = event.target.getDuration?.() || 0;
                 if (d > 0) setDuration(d);
+                refreshYouTubeTracksAndQualities(event.target);
               } else if (state === 2) {
                 // PAUSED
                 setIsPlaying(false);
@@ -257,6 +379,11 @@ export const YouTubeCleanPlayer: React.FC<YouTubeCleanPlayerProps> = ({
                 setIsPlaying(false);
                 setIsBuffering(false);
                 setIsEnded(true);
+                if (sleepPresetRef.current === 'end') {
+                  setSleepPresetId('off');
+                  setSleepRemainingSeconds(null);
+                  showToast('Sleep timer ended');
+                }
               } else if (state === -1 || state === 5) {
                 // UNSTARTED / CUED
                 setIsBuffering(false);
@@ -329,6 +456,41 @@ export const YouTubeCleanPlayer: React.FC<YouTubeCleanPlayerProps> = ({
     };
   }, [isPlaying, settingsOpen, isSeeking, scheduleHideControls]);
 
+  // Clean up toast timer on unmount
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  // Sleep timer countdown
+  useEffect(() => {
+    if (sleepRemainingSeconds === null || sleepRemainingSeconds <= 0) return;
+    const id = window.setInterval(() => {
+      setSleepRemainingSeconds((prev) => {
+        if (prev === null) return null;
+        if (prev <= 1) {
+          try {
+            playerRef.current?.pauseVideo();
+          } catch {
+            // ignore
+          }
+          setSleepPresetId('off');
+          showToast('Sleep timer ended — playback paused');
+          return null;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [sleepRemainingSeconds !== null, showToast]);
+
+  // Refresh quality levels & caption tracklist whenever settings menu opens
+  useEffect(() => {
+    if (!settingsOpen) return;
+    refreshYouTubeTracksAndQualities();
+  }, [settingsOpen, refreshYouTubeTracksAndQualities]);
+
   const togglePlay = () => {
     const p = playerRef.current;
     if (!p) return;
@@ -388,11 +550,89 @@ export const YouTubeCleanPlayer: React.FC<YouTubeCleanPlayerProps> = ({
 
   const handleSpeedChange = (rate: number) => {
     setPlaybackRate(rate);
-    setSettingsOpen(false);
     const p = playerRef.current;
     if (!p) return;
     try {
       p.setPlaybackRate(rate);
+    } catch {
+      // ignore
+    }
+    showToast(rate === 1 ? 'Playback speed: Normal' : `Playback speed: ${rate}x`);
+  };
+
+  const handleToggleAnnotations = () => {
+    setAnnotationsEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(ANNOTATIONS_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      const p = playerRef.current;
+      try {
+        if (next) {
+          p?.loadModule?.('annotations');
+        } else {
+          p?.unloadModule?.('annotations');
+        }
+      } catch {
+        // ignore
+      }
+      showToast(next ? 'Annotations: On' : 'Annotations: Off');
+      return next;
+    });
+  };
+
+  const handleSelectSubtitle = (trackId: string) => {
+    setSelectedSubtitleId(trackId);
+    const p = playerRef.current;
+    if (!p) return;
+    try {
+      if (trackId === 'off') {
+        p.setOption?.('captions', 'track', {});
+        p.unloadModule?.('captions');
+        showToast('Subtitles/CC: Off');
+      } else {
+        const track = subtitles.find((t) => t.id === trackId);
+        p.loadModule?.('captions');
+        p.setOption?.('captions', 'track', { languageCode: track?.lang || trackId });
+        showToast(`Subtitles/CC: ${track?.label || 'On'}`);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSelectSleepPreset = (presetId: string) => {
+    setSleepPresetId(presetId);
+    const preset = SLEEP_TIMER_PRESETS.find((p) => p.id === presetId);
+    if (!preset || preset.seconds === null) {
+      setSleepRemainingSeconds(null);
+      showToast('Sleep timer: Off');
+    } else if (preset.seconds === -1) {
+      setSleepRemainingSeconds(null);
+      showToast('Sleep timer: End of video');
+    } else {
+      setSleepRemainingSeconds(preset.seconds);
+      showToast(`Sleep timer set for ${preset.label}`);
+    }
+  };
+
+  const handleSelectQuality = (qualityId: string) => {
+    setSelectedQualityId(qualityId);
+    const p = playerRef.current;
+    if (!p) return;
+    try {
+      if (qualityId === 'auto') {
+        p.setPlaybackQualityRange?.('tiny', 'highres');
+        p.setPlaybackQuality?.('default');
+        showToast('Quality: Auto');
+      } else {
+        p.setPlaybackQualityRange?.(qualityId, qualityId);
+        p.setPlaybackQuality?.(qualityId);
+        const mapped = mapYouTubeQualityCode(qualityId);
+        showToast(`Quality: ${mapped.label}`);
+      }
     } catch {
       // ignore
     }
@@ -516,14 +756,22 @@ export const YouTubeCleanPlayer: React.FC<YouTubeCleanPlayerProps> = ({
       <div className="pointer-events-none absolute inset-0 overflow-hidden bg-black">
         <div
           ref={mountRef}
-          className="absolute inset-x-0 -top-[14%] -bottom-[14%] w-full h-[128%]"
+          className={`absolute inset-x-0 -top-[14%] w-full transition-all ${
+            selectedSubtitleId !== 'off' ? '-bottom-[8%] h-[122%]' : '-bottom-[14%] h-[128%]'
+          }`}
         />
       </div>
 
-      {/* Interaction shield: single click toggles Play/Pause, double click toggles Fullscreen */}
+      {/* Interaction shield: single click toggles Play/Pause (or closes open settings), double click toggles Fullscreen */}
       <button
         type="button"
-        onClick={togglePlay}
+        onClick={() => {
+          if (settingsOpen) {
+            setSettingsOpen(false);
+            return;
+          }
+          togglePlay();
+        }}
         onDoubleClick={() => void toggleFullscreen()}
         aria-label={isPlaying ? `Pause ${title}` : `Play ${title}`}
         className="absolute inset-0 z-10 w-full h-full cursor-pointer bg-transparent focus:outline-none"
@@ -564,6 +812,23 @@ export const YouTubeCleanPlayer: React.FC<YouTubeCleanPlayerProps> = ({
         </div>
       )}
 
+      {/* Subtle Player Toast (settings feedback / sleep timer ended) */}
+      {statusToast && (
+        <div
+          role="status"
+          className="pointer-events-none absolute top-3 left-3 z-30 px-3 py-1 rounded-full bg-black/80 border border-white/15 text-[11px] font-medium text-white shadow-lg whitespace-nowrap max-w-[calc(100%-268px)] truncate"
+        >
+          {statusToast}
+        </div>
+      )}
+
+      {/* Subtle Annotations Badge when toggled On */}
+      {annotationsEnabled && isPlaying && !statusToast && (
+        <div className="pointer-events-none absolute top-3 left-3 z-20 px-2.5 py-1 rounded-md bg-black/65 border border-white/15 text-[11px] font-medium text-white/90 max-w-[calc(100%-268px)] truncate">
+          {title}
+        </div>
+      )}
+
       {/* Optional Close Player button */}
       {onClose && (
         <button
@@ -582,67 +847,28 @@ export const YouTubeCleanPlayer: React.FC<YouTubeCleanPlayerProps> = ({
         </button>
       )}
 
-      {/* Settings Popover (Server & Speed) */}
-      {settingsOpen && (
-        <div
-          className="absolute right-3 bottom-[68px] z-30 w-52 rounded-xl bg-[#0d1320]/95 backdrop-blur-md border border-white/15 shadow-2xl p-2 text-xs text-[#f8fafc] space-y-2"
-          onClick={(e) => e.stopPropagation()}
-        >
-          {availableServers.length > 0 && (
-            <div className="space-y-1">
-              <p className="px-2 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-[#94a3b8]">
-                Playback Server
-              </p>
-              {availableServers.map((srv) => {
-                const active = srv.key === activeServer;
-                return (
-                  <button
-                    key={srv.key}
-                    type="button"
-                    onClick={() => {
-                      onSelectServer(srv.key);
-                      setSettingsOpen(false);
-                    }}
-                    className={`w-full flex items-center justify-between px-2 py-1.5 rounded-lg text-left transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-[#4ade80]/15 text-[#4ade80] font-semibold'
-                        : 'hover:bg-white/10 text-[#cbd5e1]'
-                    }`}
-                  >
-                    <span className="truncate">{srv.label}</span>
-                    {active && <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          <div className="border-t border-white/10 pt-2 space-y-1">
-            <p className="px-2 text-[10px] font-bold uppercase tracking-wider text-[#94a3b8]">
-              Speed
-            </p>
-            <div className="grid grid-cols-3 gap-1 px-1 pb-1">
-              {SPEED_OPTIONS.map((rate) => {
-                const active = playbackRate === rate;
-                return (
-                  <button
-                    key={rate}
-                    type="button"
-                    onClick={() => handleSpeedChange(rate)}
-                    className={`py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-[#4ade80] text-[#0e131f]'
-                        : 'bg-white/5 hover:bg-white/15 text-[#cbd5e1]'
-                    }`}
-                  >
-                    {rate}x
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Settings Popover */}
+      <PlayerSettingsMenu
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        annotationsEnabled={annotationsEnabled}
+        onToggleAnnotations={handleToggleAnnotations}
+        subtitles={subtitles}
+        selectedSubtitleId={selectedSubtitleId}
+        onSelectSubtitle={handleSelectSubtitle}
+        sleepPresetId={sleepPresetId}
+        sleepRemainingSeconds={sleepRemainingSeconds}
+        onSelectSleepPreset={handleSelectSleepPreset}
+        playbackRate={playbackRate}
+        onSelectPlaybackRate={handleSpeedChange}
+        qualityOptions={qualityOptions}
+        selectedQualityId={selectedQualityId}
+        detectedAutoQualityLabel={detectedAutoQualityLabel}
+        onSelectQuality={handleSelectQuality}
+        availableServers={availableServers}
+        activeServer={activeServer}
+        onSelectServer={onSelectServer}
+      />
 
       {/* Sleek Custom Bottom Control Bar (matches direct MP4/HLS player) */}
       <div

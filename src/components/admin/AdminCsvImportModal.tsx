@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -24,6 +24,7 @@ import {
   markMoviesPendingCloudSync,
 } from '../../utils/movieCloudPayload';
 import { adminApi } from '../../services/adminApi';
+import { AdminHomepageSection } from '../../types/admin';
 import { sanitizeSafeImageSrc } from '../../utils/adminLogic';
 import {
   buildRowsFromCsvSheet,
@@ -38,16 +39,17 @@ import {
 interface AdminCsvImportModalProps {
   open: boolean;
   existingTitles: string[];
+  availableSections?: AdminHomepageSection[];
   onClose: () => void;
   onImported: (count: number, cloudSynced?: boolean) => void;
 }
 
-const SECTION_OPTIONS = [
-  { id: 'recently-added', label: 'Recently Added & Updated' },
-  { id: 'hollywood', label: 'Hollywood Latest Releases' },
-  { id: 'bollywood', label: 'Bollywood Latest Releases' },
-  { id: 'south-regional', label: 'South & Regional Dubbed' },
-  { id: 'trending', label: 'Top Trending Content' },
+const FALLBACK_SECTION_OPTIONS = [
+  { id: 'recently-added', label: 'Recently Added & Updated', isActive: true },
+  { id: 'hollywood', label: 'Hollywood Latest Releases', isActive: true },
+  { id: 'bollywood', label: 'Bollywood Latest Releases', isActive: true },
+  { id: 'south-regional', label: 'South & Regional Dubbed', isActive: true },
+  { id: 'trending', label: 'Top Trending Content', isActive: true },
 ];
 
 const MAX_IMPORT_ROWS = 100;
@@ -56,6 +58,7 @@ const LOOKUP_BATCH_SIZE = 8;
 export const AdminCsvImportModal: React.FC<AdminCsvImportModalProps> = ({
   open,
   existingTitles,
+  availableSections,
   onClose,
   onImported,
 }) => {
@@ -74,6 +77,12 @@ export const AdminCsvImportModal: React.FC<AdminCsvImportModalProps> = ({
   const [defaultPublishStatus, setDefaultPublishStatus] = useState<'draft' | 'published'>('draft');
   const [defaultLanguage, setDefaultLanguage] = useState('Hindi + English');
   const [defaultSection, setDefaultSection] = useState('recently-added');
+  const [liveSections, setLiveSections] = useState<AdminHomepageSection[]>(
+    availableSections || []
+  );
+  const [sectionsLoaded, setSectionsLoaded] = useState(
+    Boolean(availableSections && availableSections.length > 0)
+  );
 
   const [searching, setSearching] = useState(false);
   const [searchProgress, setSearchProgress] = useState<{ done: number; total: number }>({
@@ -81,6 +90,57 @@ export const AdminCsvImportModal: React.FC<AdminCsvImportModalProps> = ({
     total: 0,
   });
   const [importing, setImporting] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    if (availableSections && availableSections.length > 0) {
+      setLiveSections(availableSections);
+      setSectionsLoaded(true);
+    }
+    let cancelled = false;
+    adminApi
+      .getSections()
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.sections)) {
+          setLiveSections(res.sections);
+          setSectionsLoaded(true);
+        }
+      })
+      .catch(() => {
+        // Keep existing/fallback sections if fetch fails
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, availableSections]);
+
+  const sectionOptions = useMemo(() => {
+    const source = sectionsLoaded ? liveSections : availableSections || [];
+    if (source.length === 0) {
+      return FALLBACK_SECTION_OPTIONS;
+    }
+    const sorted = source.slice().sort((a, b) => a.sortOrder - b.sortOrder);
+    const seen = new Set<string>();
+    const options: Array<{ id: string; label: string; isActive: boolean }> = [];
+    for (const sec of sorted) {
+      const id = (sec.ruleType === 'section' ? sec.ruleValue || sec.id : sec.id).trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      options.push({
+        id,
+        label: sec.isActive ? sec.title : `${sec.title} (Hidden)`,
+        isActive: sec.isActive,
+      });
+    }
+    return options.length > 0 ? options : FALLBACK_SECTION_OPTIONS;
+  }, [sectionsLoaded, liveSections, availableSections]);
+
+  useEffect(() => {
+    if (!open || sectionOptions.length === 0) return;
+    if (!sectionOptions.some((opt) => opt.id === defaultSection)) {
+      setDefaultSection(sectionOptions[0].id);
+    }
+  }, [open, sectionOptions, defaultSection]);
 
   if (!open) return null;
 
@@ -661,7 +721,7 @@ export const AdminCsvImportModal: React.FC<AdminCsvImportModalProps> = ({
                       onChange={(e) => setDefaultSection(e.target.value)}
                       className="w-full rounded-lg bg-[#131a29] border border-white/10 px-2.5 py-1.5 text-xs text-[#f8fafc]"
                     >
-                      {SECTION_OPTIONS.map((opt) => (
+                      {sectionOptions.map((opt) => (
                         <option key={opt.id} value={opt.id}>
                           {opt.label}
                         </option>

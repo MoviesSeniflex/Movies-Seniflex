@@ -14,7 +14,15 @@ import {
   XCircle,
 } from 'lucide-react';
 import { adminApi } from '../../services/adminApi';
-import { isCloudOwnerConnected, syncMovieToCloud } from '../../lib/catalogSync';
+import {
+  isCloudOwnerConnected,
+  syncMoviesBatchToCloud,
+  syncMovieToCloud,
+} from '../../lib/catalogSync';
+import {
+  clearPendingCloudMovieIds,
+  markMoviesPendingCloudSync,
+} from '../../utils/movieCloudPayload';
 import { VideoProbeResponse, VideoSourceItem } from '../../types/admin';
 import { resolvePlaybackSource } from '../../utils/adminLogic';
 import { AdminConfirmDialog } from './AdminConfirmDialog';
@@ -212,8 +220,12 @@ export const AdminVideoManager: React.FC<AdminVideoManagerProps> = ({
     setFormSaving(true);
     try {
       const affectedMovieId = formMovieId;
+      let mutationRes: {
+        syncedIds?: string[];
+        syncedMovies?: import('../../types/admin').AdminMovieItem[];
+      };
       if (editingId) {
-        await adminApi.updateVideo(editingId, {
+        mutationRes = await adminApi.updateVideo(editingId, {
           sourceName: formSourceName.trim(),
           mp4Url: formMp4Url.trim(),
           hlsUrl: formHlsUrl.trim(),
@@ -225,7 +237,7 @@ export const AdminVideoManager: React.FC<AdminVideoManagerProps> = ({
           isPrimary: formPrimary,
         });
       } else {
-        await adminApi.createVideo({
+        mutationRes = await adminApi.createVideo({
           movieId: formMovieId,
           sourceName: formSourceName.trim(),
           mp4Url: formMp4Url.trim(),
@@ -238,10 +250,31 @@ export const AdminVideoManager: React.FC<AdminVideoManagerProps> = ({
           isPrimary: formPrimary,
         });
       }
-      if (affectedMovieId && isCloudOwnerConnected()) {
-        const movRes = await adminApi.getMovies({ pageSize: 250 });
-        const matched = movRes.items.find((m) => m.id === affectedMovieId);
-        if (matched) await syncMovieToCloud(matched);
+      const syncedIds =
+        mutationRes.syncedIds && mutationRes.syncedIds.length > 0
+          ? mutationRes.syncedIds
+          : affectedMovieId
+          ? [affectedMovieId]
+          : [];
+      if (syncedIds.length > 0) {
+        if (isCloudOwnerConnected()) {
+          if (mutationRes.syncedMovies && mutationRes.syncedMovies.length > 1) {
+            await syncMoviesBatchToCloud(mutationRes.syncedMovies);
+            clearPendingCloudMovieIds(syncedIds);
+          } else if (mutationRes.syncedMovies && mutationRes.syncedMovies.length === 1) {
+            await syncMovieToCloud(mutationRes.syncedMovies[0]);
+            clearPendingCloudMovieIds(syncedIds);
+          } else if (affectedMovieId) {
+            const movRes = await adminApi.getMovies({ pageSize: 500 });
+            const matched = movRes.items.find((m) => m.id === affectedMovieId);
+            if (matched) {
+              await syncMovieToCloud(matched);
+              clearPendingCloudMovieIds([affectedMovieId]);
+            }
+          }
+        } else {
+          markMoviesPendingCloudSync(syncedIds);
+        }
       }
       setFormOpen(false);
       await loadVideos();
@@ -260,11 +293,32 @@ export const AdminVideoManager: React.FC<AdminVideoManagerProps> = ({
     setError(null);
     try {
       const affectedMovieId = deleteTarget.movieId || deleteTarget.movie_id || '';
-      await adminApi.deleteVideo(deleteTarget.id);
-      if (affectedMovieId && isCloudOwnerConnected()) {
-        const movRes = await adminApi.getMovies({ pageSize: 250 });
-        const matched = movRes.items.find((m) => m.id === affectedMovieId);
-        if (matched) await syncMovieToCloud(matched);
+      const mutationRes = await adminApi.deleteVideo(deleteTarget.id);
+      const syncedIds =
+        mutationRes.syncedIds && mutationRes.syncedIds.length > 0
+          ? mutationRes.syncedIds
+          : affectedMovieId
+          ? [affectedMovieId]
+          : [];
+      if (syncedIds.length > 0) {
+        if (isCloudOwnerConnected()) {
+          if (mutationRes.syncedMovies && mutationRes.syncedMovies.length > 1) {
+            await syncMoviesBatchToCloud(mutationRes.syncedMovies);
+            clearPendingCloudMovieIds(syncedIds);
+          } else if (mutationRes.syncedMovies && mutationRes.syncedMovies.length === 1) {
+            await syncMovieToCloud(mutationRes.syncedMovies[0]);
+            clearPendingCloudMovieIds(syncedIds);
+          } else if (affectedMovieId) {
+            const movRes = await adminApi.getMovies({ pageSize: 500 });
+            const matched = movRes.items.find((m) => m.id === affectedMovieId);
+            if (matched) {
+              await syncMovieToCloud(matched);
+              clearPendingCloudMovieIds([affectedMovieId]);
+            }
+          }
+        } else {
+          markMoviesPendingCloudSync(syncedIds);
+        }
       }
       setDeleteTarget(null);
       await loadVideos();

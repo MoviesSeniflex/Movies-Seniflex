@@ -545,17 +545,22 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               setEditingMovie(null);
               onCatalogMutated();
               refreshDashboardBadges();
+              const dupCount = Number(result?.syncedDuplicateCount || 0);
+              const dupSuffix =
+                dupCount > 0
+                  ? ` (+${dupCount} matching ${dupCount === 1 ? 'copy' : 'copies'} in other sections)`
+                  : '';
               if (result && !result.cloudSynced) {
                 setPendingNotice({
                   tone: 'warning',
-                  text: `"${result.title}" saved temporarily only! Connect Google Cloud Sync now so it does not disappear.`,
+                  text: `"${result.title}"${dupSuffix} saved temporarily only! Connect Google Cloud Sync now so it does not disappear.`,
                 });
               } else if (result?.title) {
                 setPendingNotice({
                   tone: 'success',
-                  text: `"${result.title}" saved permanently to Cloud and live site.`,
+                  text: `"${result.title}"${dupSuffix} saved permanently to Cloud and live site.`,
                 });
-                setTimeout(() => setPendingNotice(null), 4500);
+                setTimeout(() => setPendingNotice(null), 5000);
               }
               setActiveSection('movies');
             }}
